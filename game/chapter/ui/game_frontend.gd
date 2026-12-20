@@ -4,6 +4,7 @@ extends CanvasLayer
 signal new_journey_requested
 signal continue_requested
 signal return_to_title_requested
+signal journal_requested
 
 @export_node_path("GameSaveSystem") var save_system_path: NodePath
 @export var show_menu_on_start: bool = true
@@ -14,6 +15,13 @@ var pause_screen: Control
 var settings_screen: Control
 var continue_button: Button
 var overwrite_confirmation: ConfirmationDialog
+var settings_from_title := true
+var continue_error: Label
+var title_focus: Button
+var pause_focus: Button
+var settings_focus: Control
+var setting_controls: Dictionary = {}
+const RESOLUTIONS := ["1280x720", "1600x900", "1920x1080"]
 var settings: Dictionary = {
   "master_volume": 1.0, "music_volume": 0.8, "effects_volume": 0.9,
   "mouse_sensitivity": 1.0, "invert_y": false, "camera_shake": 0.7,
@@ -46,22 +54,27 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func show_title() -> void:
   hide_all()
+  continue_error.hide()
   title_screen.visible = true
   continue_button.disabled = save_system == null or not save_system.has_save()
   get_tree().paused = true
+  (title_focus if continue_button.disabled else continue_button).grab_focus()
 
 
 func show_pause() -> void:
   hide_all()
   pause_screen.visible = true
   get_tree().paused = true
+  pause_focus.grab_focus()
 
 
 func show_settings() -> void:
+  settings_from_title = title_screen.visible
   title_screen.visible = false
   pause_screen.visible = false
   settings_screen.visible = true
   get_tree().paused = true
+  settings_focus.grab_focus()
 
 
 func resume_game() -> void:
@@ -79,6 +92,13 @@ func apply_setting(setting_id: StringName, value: Variant) -> void:
   if not settings.has(setting_id):
     return
   settings[setting_id] = value
+  var control: Control = setting_controls.get(setting_id)
+  if control is Slider:
+    control.set_value_no_signal(float(value))
+  elif control is CheckButton:
+    control.set_pressed_no_signal(bool(value))
+  elif control is OptionButton:
+    control.select(RESOLUTIONS.find(String(value)))
   match setting_id:
     &"master_volume": AudioServer.set_bus_volume_db(0, linear_to_db(float(value)))
     &"music_volume": AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Music"), linear_to_db(float(value)))
@@ -131,8 +151,18 @@ func _confirm_new_journey() -> void:
 
 
 func _request_continue() -> void:
-  resume_game()
   continue_requested.emit()
+
+
+func show_continue_error() -> void:
+  continue_error.show()
+
+
+func _back_from_settings() -> void:
+  if settings_from_title:
+    show_title()
+  else:
+    show_pause()
 
 
 func _return_to_title() -> void:
@@ -156,12 +186,19 @@ func _build_title() -> void:
   column.add_child(subtitle)
   continue_button = _button("CONTINUE", _request_continue)
   column.add_child(continue_button)
-  column.add_child(_button("NEW JOURNEY", _request_new_journey))
+  continue_error = Label.new()
+  continue_error.text = "Could not load progress. Try again or return later."
+  continue_error.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+  continue_error.hide()
+  column.add_child(continue_error)
+  title_focus = _button("NEW JOURNEY", _request_new_journey)
+  column.add_child(title_focus)
   column.add_child(_button("SETTINGS", show_settings))
   column.add_child(_button("QUIT", func(): get_tree().quit()))
   overwrite_confirmation = ConfirmationDialog.new()
   overwrite_confirmation.dialog_text = "Begin a new journey and overwrite current progress?"
   overwrite_confirmation.confirmed.connect(_confirm_new_journey)
+  overwrite_confirmation.canceled.connect(title_focus.grab_focus)
   title_screen.add_child(overwrite_confirmation)
 
 
@@ -173,8 +210,9 @@ func _build_pause() -> void:
   title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
   title.add_theme_font_size_override("font_size", 30)
   column.add_child(title)
-  column.add_child(_button("RESUME", resume_game))
-  column.add_child(_button("JOURNAL", func(): resume_game(); Input.action_press(&"open_journal"); Input.action_release(&"open_journal")))
+  pause_focus = _button("RESUME", resume_game)
+  column.add_child(pause_focus)
+  column.add_child(_button("JOURNAL", func(): resume_game(); journal_requested.emit()))
   column.add_child(_button("SETTINGS", show_settings))
   column.add_child(_button("RETURN TO TITLE", _return_to_title))
 
@@ -199,22 +237,27 @@ func _build_settings() -> void:
     slider.step = 0.05
     slider.value = float(settings[data[1]])
     slider.custom_minimum_size.x = 280
+    setting_controls[data[1]] = slider
+    if settings_focus == null:
+      settings_focus = slider
     slider.value_changed.connect(func(value): apply_setting(data[1], value))
     row.add_child(slider)
     column.add_child(row)
-  for data in [["INVERT Y", &"invert_y"], ["SUBTITLES", &"subtitles"], ["FULLSCREEN", &"fullscreen"]]:
+  for data in [["INVERT Y", &"invert_y"], ["FULLSCREEN", &"fullscreen"]]:
     var toggle := CheckButton.new()
     toggle.text = data[0]
     toggle.button_pressed = bool(settings[data[1]])
+    setting_controls[data[1]] = toggle
     toggle.toggled.connect(func(value): apply_setting(data[1], value))
     column.add_child(toggle)
   var resolution := OptionButton.new()
   resolution.add_item("1280 × 720")
   resolution.add_item("1600 × 900")
   resolution.add_item("1920 × 1080")
-  resolution.item_selected.connect(func(index): apply_setting(&"resolution", ["1280x720", "1600x900", "1920x1080"][index]))
+  setting_controls[&"resolution"] = resolution
+  resolution.item_selected.connect(func(index): apply_setting(&"resolution", RESOLUTIONS[index]))
   column.add_child(resolution)
-  column.add_child(_button("BACK", show_pause))
+  column.add_child(_button("BACK", _back_from_settings))
 
 
 func _ensure_audio_buses() -> void:
@@ -238,8 +281,11 @@ func _base_screen(node_name: String) -> Control:
 
 func _center_column(parent: Control, position: Vector2, size: Vector2) -> VBoxContainer:
   var column := VBoxContainer.new()
-  column.position = position
-  column.size = size
+  column.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+  column.offset_left = position.x - 640.0
+  column.offset_top = position.y - 360.0
+  column.offset_right = column.offset_left + size.x
+  column.offset_bottom = column.offset_top + size.y
   column.add_theme_constant_override("separation", 18)
   parent.add_child(column)
   return column

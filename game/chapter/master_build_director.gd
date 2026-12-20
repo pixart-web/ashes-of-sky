@@ -16,6 +16,7 @@ const STATE_IDS: Array[StringName] = [
   &"resonance_vault", &"revelation", &"pale_reach", &"skimmer_hunt",
   &"veiled_sentinel", &"chapter_complete",
 ]
+var restoring_checkpoint := false
 
 @export_node_path("PrologueDirector") var prologue_path: NodePath
 @export_node_path("LunarisEvolution") var evolution_path: NodePath
@@ -64,6 +65,11 @@ func _ready() -> void:
   lunaris = get_node(lunaris_path) as LunarisFlightController
   ground_player = get_node(ground_player_path) as GroundPlayer
   _build_title_card()
+  if not OS.is_debug_build():
+    for action in InputMap.get_actions():
+      var name_text := String(action)
+      if name_text.begins_with("mb01_") or name_text.begins_with("prologue_") or name_text in ["reset_discoveries", "start_silent_chamber_ground"]:
+        InputMap.action_erase_events(action)
   traversal.register_landing_site(&"spire", ChapterOneWorld.SPIRE_LANDING, ChapterOneWorld.SPIRE_DISMOUNT, ChapterOneWorld.SPIRE_RECOVERY, Vector3(0, 0, -1))
   prologue.prologue_state_changed.connect(_on_prologue_state_changed)
   resonance_ui.tendency_chosen.connect(_on_tendency_chosen)
@@ -75,6 +81,7 @@ func _ready() -> void:
   chapter_combat.player_failed.connect(_on_player_failed)
   frontend.new_journey_requested.connect(start_new_journey)
   frontend.continue_requested.connect(continue_journey)
+  frontend.journal_requested.connect(discovery_ui.open_journal)
   frontend.return_to_title_requested.connect(_autosave_current)
   chapter_combat.set_process(false)
   _update_threads()
@@ -131,9 +138,13 @@ func start_new_journey() -> void:
 
 func continue_journey() -> bool:
   var snapshot := save_system.load_snapshot()
-  if snapshot.is_empty():
+  if snapshot.is_empty() or not restore_snapshot(snapshot):
+    frontend.show_continue_error()
     return false
-  return restore_snapshot(snapshot)
+  frontend.resume_game()
+  if state == State.FIRST_RESONANCE and evolution.tendency == LunarisEvolution.Tendency.NONE:
+    resonance_ui.open_choice()
+  return true
 
 
 func create_snapshot() -> Dictionary:
@@ -154,6 +165,7 @@ func restore_snapshot(snapshot: Dictionary) -> bool:
   var restored_state := STATE_IDS.find(StringName(snapshot.get("chapter_state", "")))
   if restored_state < 0:
     return false
+  restoring_checkpoint = true
   _ensure_chapter_definitions()
   prologue.restore_persistence_snapshot(snapshot.get("prologue", {}))
   evolution.restore_snapshot(snapshot.get("evolution", {}))
@@ -168,6 +180,7 @@ func restore_snapshot(snapshot: Dictionary) -> bool:
   prologue.first_flight.start_direct_gameplay()
   traversal.reset_to_flight()
   _update_threads()
+  restoring_checkpoint = false
   return true
 
 
@@ -377,12 +390,14 @@ func _recover_echo(discovery_id: StringName) -> bool:
 
 
 func _autosave_current() -> void:
-  if save_system == null or lunaris == null:
+  if restoring_checkpoint or save_system == null or lunaris == null:
     return
   save_system.autosave(create_snapshot(), _get_safe_position())
 
 
 func _get_safe_position() -> Vector3:
+  if chapter_combat.encounter != ChapterCombat.Encounter.NONE:
+    return save_system.last_safe_position
   if traversal.state == TraversalCoordinator.TraversalState.FLIGHT:
     return lunaris.global_position
   if traversal.get_active_site_id() == &"spire":

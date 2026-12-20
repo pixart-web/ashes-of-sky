@@ -15,6 +15,8 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 [application]
 
 config/name="Ashes of the Sky"
+config/use_custom_user_dir.playtest=true
+config/custom_user_dir_name.playtest="Ashes of the Sky Playtest"
 run/main_scene="res://world/test/flight_test.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
