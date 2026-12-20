@@ -56,6 +56,10 @@ func _run() -> void:
     combat.attack(40.0, false)
   _assert(combat.skimmer_encounters_completed == 1, "First Ash Skimmer encounter completes without loot.")
   _assert(combat.start_skimmer_encounter(2), "Second sparse Ash Skimmer encounter starts.")
+  _assert(combat.skimmers.position == ChapterCombat.SKIMMER_TWO_POSITION, "Second group spawns at its own encounter site.")
+  combat.flight_player.global_position = combat.skimmers.global_position + Vector3(0, 0, 300)
+  combat._attack_from_flight(18.0, false)
+  _assert(combat.skimmers.get_meta("health") == 90.0, "A pulse fired outside spatial range misses.")
   while combat.encounter != ChapterCombat.Encounter.NONE:
     combat._attack_cooldown = 0.0
     combat.attack(40.0, true)
@@ -75,6 +79,7 @@ func _run() -> void:
     combat.attack(120.0, true)
   _assert(director.get_state_id() == &"chapter_complete" and director.second_resonance_detected, "Sentinel defeat completes Chapter I and detects locked second Resonance.")
   _assert(combat.sentinel.visible and combat.sentinel.rotation_degrees.z < -20.0, "Sentinel remains as a collapsed world-state shell.")
+  var defeated_transform := combat.sentinel.transform
   _assert("THE SKY BELOW" in (game.get_node("DiscoveryUI") as DiscoveryUI).journal_text.text, "Journal establishes The Sky Below without explaining it.")
 
   var snapshot := director.create_snapshot()
@@ -85,11 +90,38 @@ func _run() -> void:
   _assert(director.restore_snapshot(save.load_snapshot()), "Save round-trip restores destroyed runtime state.")
   _assert(director.get_state_id() == &"chapter_complete" and evolution.get_tendency_id() == &"predator", "Load restores chapter state and Lunaris tendency.")
   _assert(combat.sentinel_defeated_state and world.pale_reach_revealed, "Load restores boss and world reactions coherently.")
+  _assert(combat.sentinel.transform.is_equal_approx(defeated_transform), "Sentinel corpse transform survives restoration.")
+
+  var previous_snapshot := save.load_snapshot()
+  _assert(save.save_snapshot(snapshot), "Replacing a checkpoint retains a validated backup.")
+  var corrupt := FileAccess.open(save.save_path, FileAccess.WRITE)
+  corrupt.store_string("{")
+  corrupt.close()
+  _assert(save.load_snapshot() == previous_snapshot and not previous_snapshot.is_empty(), "A malformed main save loads the previous checkpoint.")
+  _assert(FileAccess.get_file_as_string(save.save_path) == "{", "Recovery preserves the malformed file for inspection.")
+  var original_path := save.save_path
+  save.save_path = original_path.path_join("unwritable.json")
+  _assert(not save.save_snapshot(snapshot), "Writing beneath a file fails without replacing the checkpoint.")
+  save.save_path = original_path
+  _assert(save.validate_save(), "The previous checkpoint survives a failed write.")
+
+  frontend.show_title()
+  frontend.show_settings()
+  frontend._back_from_settings()
+  _assert(frontend.title_screen.visible and paused, "Title settings returns to a paused title.")
+  frontend.show_pause()
+  frontend.show_settings()
+  frontend._back_from_settings()
+  _assert(frontend.pause_screen.visible and paused, "Pause settings returns to pause.")
+  save.delete_save()
+  frontend.show_title()
+  frontend._request_continue()
+  _assert(frontend.title_screen.visible and frontend.continue_error.visible and paused, "A failed Continue keeps the title paused.")
 
   frontend.apply_setting(&"mouse_sensitivity", 1.25)
   frontend.apply_setting(&"invert_y", true)
   _assert(is_equal_approx(float(frontend.settings["mouse_sensitivity"]), 1.25) and bool(frontend.settings["invert_y"]), "Baseline accessibility settings persist in the UI model.")
-  _assert(frontend.continue_button.disabled == false or save.has_save(), "Continue availability follows local save presence.")
+  _assert(frontend.continue_button.disabled == not save.has_save(), "Continue availability follows local save presence.")
   _assert(not game.has_node("Inventory") and not game.has_node("Loot") and not game.has_node("QuestManager"), "Chapter adds no inventory, loot, or generic quest framework.")
   _assert(InputMap.has_action(&"mb01_sentinel") and InputMap.has_action(&"mb01_reset_save"), "Development navigation and reset use semantic Input Map actions.")
   print("MB01_BUDGET nodes=%d" % (game.find_children("*", "", true, false).size() + 1))
