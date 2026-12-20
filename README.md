@@ -18,9 +18,10 @@ The core experience combines:
 
 ## Current phase
 
-Pre-production / Valley of Ash World Prototype.
-
-The current sprint integrates playable flight, the Valley of Ash traversal loop, discovery, ground exploration, and the first lightweight aerial combat prototype. RPG progression remains intentionally out of scope.
+Pre-production / Master Build 01.1, a macOS playtest of the Prologue and Chapter I.
+This iteration stabilizes flight combat, checkpoint recovery and menus for
+testing through New Journey. See the [Portuguese playtest guide](docs/production/master-build-01-1/PLAYTEST_GUIDE_PT.md)
+and [QA status](docs/production/master-build-01-1/STATUS.md).
 
 ## Development principle
 
